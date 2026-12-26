@@ -11,7 +11,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use android_app_signers::answers::{self, Answer};
 use android_app_signers::base::{Base, is_package};
 use android_app_signers::collect;
-use android_app_signers::google::GooglePlay;
+use android_app_signers::google::{GooglePlay, Limits};
 use android_app_signers::merge::{Options, merge};
 use android_app_signers::table::{self, Table};
 use anyhow::{Context as _, Result, ensure};
@@ -96,30 +96,39 @@ struct GoogleArgs {
     /// Countries to look for an app in, one after another
     #[arg(long, value_delimiter = ',', default_value = "us,de,in")]
     countries: Vec<String>,
-    /// Limit for all requests together
+    /// Limit for all requests through one proxy
     #[arg(long, default_value = "8")]
     requests_per_second: NonZeroU32,
-    /// Requests at the same time
-    #[arg(long, default_value_t = 6)]
+    /// Requests through one proxy at the same time
+    #[arg(long, default_value_t = 10)]
     workers: usize,
-    /// Proxy for all requests: http, https, socks5, or socks5h. An address with a password belongs in the
-    /// variable, because other users of the computer can see the arguments. By default, HTTPS_PROXY and
-    /// ALL_PROXY count
-    // It is checked later, because clap would repeat a malformed address in its error.
+    /// Proxies to spread the requests over, with commas between them: http, https, socks5, or socks5h.
+    /// Addresses with a password belong in the variable, because other users of the computer can see the
+    /// arguments. By default, HTTPS_PROXY and ALL_PROXY count
+    // They are checked later, because clap would repeat a malformed address in its error.
     #[arg(
         long,
         value_name = "URL",
         env = "SIGNERS_PROXY",
-        hide_env_values = true
+        hide_env_values = true,
+        value_delimiter = ','
     )]
-    proxy: Option<String>,
+    proxy: Vec<String>,
 }
 
 impl GoogleArgs {
     fn open(&self) -> Result<GooglePlay> {
         // A variable that is set, but empty, is how a workflow passes on a secret that doesn't exist.
-        let proxy = self.proxy.as_deref().filter(|proxy| !proxy.is_empty());
-        GooglePlay::new(&self.countries, self.requests_per_second, proxy)
+        let proxies = self.proxy.iter().map(|proxy| proxy.trim());
+        let proxies: Vec<_> = proxies
+            .filter(|it| !it.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let limits = Limits {
+            requests_per_second: self.requests_per_second,
+            workers: self.workers,
+        };
+        GooglePlay::new(&self.countries, limits, &proxies)
     }
 }
 
@@ -156,7 +165,7 @@ async fn main() -> Result<ExitCode> {
             // The most important ones come first, in case that Google stops answering.
             let mut packages = Vec::new();
             if charts {
-                packages.extend(store.charts(&chart_countries, google.workers).await?);
+                packages.extend(store.charts(&chart_countries).await?);
             }
             if known {
                 packages.extend(Base::load(&cli.base)?.0.into_keys());
@@ -166,7 +175,7 @@ async fn main() -> Result<ExitCode> {
                     Count::All => None,
                     Count::Some(count) => Some(count),
                 };
-                packages.extend(store.sitemap(count, google.workers).await?);
+                packages.extend(store.sitemap(count).await?);
             }
             let mut file = BufWriter::new(create(&out)?);
             let mut seen = HashSet::new();
@@ -255,7 +264,7 @@ async fn fetch(packages: &Path, google: &GoogleArgs, out: &Path) -> Result<ExitC
     let store = google.open()?;
     let start = Instant::now();
     let (mut done, mut found) = (0_usize, 0_usize);
-    let outcome = collect::fetch(&store, &packages, google.workers, |lines| {
+    let outcome = collect::fetch(&store, &packages, store.workers(), |lines| {
         let is_found = |line: &&answers::Line| matches!(line.answer, Answer::Found { .. });
         let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
         file.write_all(text.as_bytes())?;
