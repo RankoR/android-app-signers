@@ -50,7 +50,7 @@ target/release/signers merge work/answers --changes work/changes.tsv
 target/release/signers build --out work/table
 ```
 
-New apps that never get into a chart are found only in the sitemap, which has the whole catalog of about 4.5 million apps. `discover --sitemap all` reads it. That is about 20 GB, and `fetch` then needs about 12 GB more. With seven proxies, both take about two hours. `fetch` can be interrupted: the same command continues.
+New apps that never get into a chart are found only in the sitemap, which has the whole catalog of about 4.5 million apps. `discover --sitemap all` reads it. That is about 20 GB, and `fetch` then needs about 12 GB more. With seven proxies and `--requests-per-second 40 --workers 80`, both together took about 20 minutes. `fetch` can be interrupted: the same command continues.
 
 Don't start `--sitemap all` shortly before 04:00 UTC. At about that time, Google builds a new sitemap and removes the files of the old one.
 
