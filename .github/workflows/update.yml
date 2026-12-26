@@ -2,7 +2,6 @@ name: Update
 
 on:
   schedule:
-    # Google builds new sitemaps at about 04:00 UTC and removes the old files. Keep away from that time.
     - cron: "17 9 * * 1"
   workflow_dispatch:
     inputs:
@@ -10,10 +9,6 @@ on:
         description: Ask Google Play. Without it, the list is only released as it is
         type: boolean
         default: true
-      sitemap:
-        description: How many random files of the sitemap to look for new apps in
-        type: string
-        default: "9000"
 
 permissions:
   contents: read
@@ -48,10 +43,9 @@ jobs:
       - name: Ask Google Play
         if: github.event_name == 'schedule' || inputs.collect
         env:
-          SIGNERS_PROXY: ${{ secrets.SIGNERS_PROXY }} # optional
-          SITEMAP: ${{ inputs.sitemap || '9000' }}
+          SIGNERS_PROXY: ${{ secrets.SIGNERS_PROXY }}
         run: |
-          target/release/signers discover --charts --known --sitemap "$SITEMAP" --out work/packages
+          target/release/signers discover --charts --known --out work/packages
           status=0
           target/release/signers fetch work/packages --out work/answers || status=$?
           if [ "$status" = 3 ]; then
